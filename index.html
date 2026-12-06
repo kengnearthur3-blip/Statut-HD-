@@ -75,6 +75,8 @@ textarea{min-height:88px;resize:vertical;word-break:break-all}
 .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
 .btn.sm{min-height:42px;font-size:14px;padding:9px 12px;border-radius:11px}
 .btn:disabled{opacity:.38;cursor:default;transform:none}
+.row2{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row2 .btn{flex:1}
+.note{font-size:13px;color:var(--mute);margin:14px 2px 0;line-height:1.45}
 .msg{margin:10px 0 0;font-size:14px;color:var(--mute)}
 .msg.w{color:var(--warn)}.msg.g{color:var(--brand)}
 /* atelier */
@@ -194,16 +196,7 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
           <span>Tu peux en choisir plusieurs</span>
         </label>
         <input type="file" id="file" accept="image/*,video/*" multiple>
-        <div class="lbl">Vidéos</div>
-        <div class="seg-group" role="group" aria-label="Mode vidéo">
-          <button class="seg" data-vq="hd" aria-pressed="true">Statut net</button>
-          <button class="seg" data-vq="exact" aria-pressed="false">Originale</button>
-        </div>
-        <div class="lbl">Durée de chaque statut vidéo</div>
-        <div class="seg-group" role="group" aria-label="Durée par statut">
-          <button class="seg" data-sg="15" aria-pressed="false">15 s · ultra net</button>
-          <button class="seg" data-sg="30" aria-pressed="true">30 s · net</button>
-        </div>
+        <p class="note">Vidéos : HD 720p, même qualité du début à la fin. Au-delà de 60 s, découpage automatique en statuts de 60 s.</p>
         <div class="lbl">Taille des photos</div>
         <div class="seg-group" role="group" aria-label="Taille des photos">
           <button class="seg" data-ps="1600" aria-pressed="true">WhatsApp</button>
@@ -222,7 +215,7 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
           <button class="seg" data-sh="2" aria-pressed="false">Forte</button>
         </div>
         <div class="actions">
-          <button class="btn brand" id="go" disabled>Préparer en HD</button>
+          <button class="btn brand" id="go" hidden disabled>Préparer en HD</button>
           <button class="btn" id="share" hidden>Envoyer sur WhatsApp</button>
           <button class="btn ghost" id="saveAll" disabled>Enregistrer dans la galerie</button>
         </div>
@@ -324,13 +317,8 @@ $('activate').onclick=async()=>{
 boot();
 
 /* ---------- traitement HD ---------- */
-const items=[];let fit='orig',sh=1,vq='hd',ps=1600,SEG=30,busy=false,n=0;
-/* WhatsApp (téléphone) recompresse un statut vidéo s'il dépasse ~720p ou ~3,9 Mo.
-   On livre donc chaque statut en 720p maximum et sous 3,9 Mo, découpé en morceaux
-   courts pour garder le meilleur débit possible dans ce budget. */
+const items=[];let fit='orig',sh=1,vq='hd',ps=1600,busy=false,n=0;
 const VQ={hd:[720,0]};
-const WA_MAX_BYTES=3.9e6,TARGET_BYTES=3.4e6;
-let MAXV=30;
 const fmt=b=>b>1048576?(b/1048576).toFixed(1)+' Mo':Math.round(b/1024)+' Ko';
 const msg=(t,w)=>{$('msg').textContent=t;$('msg').className='msg'+(w?' w':'')};
 const even=v=>Math.max(2,Math.round(v/2)*2);
@@ -381,23 +369,26 @@ function render(it){
   else if(first){t.textContent=it.inDim+' → ';const bb=document.createElement('b');bb.textContent=first.dim+' · '+fmt(it.outs.reduce((s,o)=>s+o.blob.size,0));t.appendChild(bb)}
   else t.textContent=(it.kind==='image'?'Photo':'Vidéo')+' · '+fmt(it.file.size);
   info.appendChild(t);
-  it.outs.forEach((o,i)=>{const s=document.createElement('button');s.className='btn sm';s.textContent=it.outs.length>1?'Enregistrer partie '+(i+1):'Enregistrer';s.onclick=()=>saveOne(o);info.appendChild(s)});
+  it.outs.forEach((o,i)=>{const row=document.createElement('div');row.className='row2';const p=it.outs.length>1?' partie '+(i+1):'';
+    if(navigator.share){const w=document.createElement('button');w.className='btn sm brand';w.textContent='Envoyer'+p;w.onclick=async()=>{try{await shareFiles([o.file]);msg('Dans WhatsApp, choisis « Mon statut » puis envoie.')}catch(e){msg('Partage refusé par le téléphone. Utilise « Enregistrer ».',1)}};row.appendChild(w)}
+    const s=document.createElement('button');s.className='btn sm';s.textContent='Enregistrer'+p;s.onclick=()=>saveOne(o);row.appendChild(s);info.appendChild(row)});
+  if(it.state==='err'){const r=document.createElement('button');r.className='btn sm';r.textContent='Réessayer';r.onclick=()=>{it.state='wait';it.err='';render(it);runQueue()};info.appendChild(r)}
   el.append(m,p,info);
 }
 const allOuts=()=>items.flatMap(i=>i.outs);
 function refresh(){
   $('empty').hidden=items.length>0;
   const outs=allOuts();
-  $('go').disabled=busy||!items.some(i=>i.state==='wait');
+  $('go').disabled=busy||!items.some(i=>i.state==='wait');$('go').hidden=!items.some(i=>i.state==='wait'||i.state==='err');
   $('saveAll').disabled=busy||!outs.length;
   const files=outs.map(o=>o.file);
-  const can=!!(navigator.canShare&&files.length&&(()=>{try{return navigator.canShare({files})}catch(e){return false}})());
+  const can=!!(navigator.share&&files.length);
   $('share').hidden=!can||busy;
 }
-$('file').onchange=e=>{addFiles(e.target.files);e.target.value=''};
+$('file').onchange=e=>{addFiles(e.target.files);e.target.value='';runQueue()};
 document.querySelectorAll('[data-fit]').forEach(b=>b.onclick=()=>{fit=b.dataset.fit;document.querySelectorAll('[data-fit]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
 const segs=(k,f)=>document.querySelectorAll('[data-'+k+']').forEach(b=>b.onclick=()=>{f(b.dataset[k]);document.querySelectorAll('[data-'+k+']').forEach(x=>x.setAttribute('aria-pressed',x===b))});
-segs('vq',v=>vq=v);segs('sg',v=>SEG=+v);segs('ps',v=>ps=+v);segs('sh',v=>sh=+v);
+segs('ps',v=>ps=+v);segs('sh',v=>sh=+v);
 const pad=i=>String(i).padStart(3,'0');
 
 const withTimeout=(p,ms,fb)=>Promise.race([p,new Promise((r,j)=>setTimeout(()=>fb===undefined?j(new Error('Temps dépassé, réessaie avec une autre photo.')):r(fb),ms))]);
@@ -421,72 +412,130 @@ async function doImage(it){
   const name='statut-hd-'+pad(it.id)+'.jpg';
   return [{blob,dim:W+'×'+H,name,file:new File([blob],name,{type:'image/jpeg'})}];
 }
-async function doVideoExact(it){
-  const v=document.createElement('video');v.preload='metadata';v.src=it.url;
-  await new Promise((r,j)=>{v.onloadedmetadata=r;v.onerror=()=>j(new Error('Vidéo illisible dans ce navigateur.'))});
-  it.inDim=v.videoWidth+'×'+v.videoHeight;it.dur=v.duration;
-  const f=it.file,ext=(f.name.match(/\.([a-z0-9]+)$/i)||[,'mp4'])[1].toLowerCase(),type=f.type||'video/mp4';
-  const name='statut-hd-'+pad(it.id)+'.'+ext;it.bar.style.width='100%';
-  return [{blob:f,dim:v.videoWidth+'×'+v.videoHeight+' · '+Math.round(v.duration)+' s, identique',name,file:new File([f],name,{type}),long:it.file.size>WA_MAX_BYTES||v.videoHeight>1280&&v.videoWidth>720}];
-}
 function pickMime(){for(const m of['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'])if(window.MediaRecorder&&MediaRecorder.isTypeSupported(m))return m;return null}
-async function doVideo(it){
-  const mime=pickMime();if(!mime)throw new Error('Ce navigateur ne sait pas convertir de vidéo. Utilise Chrome à jour.');
+/* Qualité identique pour toutes les durées : 720p, 30 i/s, 2 Mb/s, AAC 128 kb/s.
+   Un statut de 60 s fait ~15,7 Mo (sous la limite de 16 Mo de WhatsApp). */
+const PART=60,VBR=2e6,ABR=128e3;
+let MBP=null;
+function loadMB(){return MBP||(MBP=new Promise((r,j)=>{if(window.MB)return r(window.MB);const s=document.createElement('script');s.src='mb.js';
+  s.onload=()=>window.MB?r(window.MB):(MBP=null,j(new Error('Module vidéo absent.')));s.onerror=()=>{MBP=null;j(new Error('Module vidéo introuvable : vérifie ta connexion puis réessaie.'))};document.head.appendChild(s)}))}
+const vName=(it,k,n)=>'statut-hd-'+pad(it.id)+(n>1?'-partie'+k:'')+'.mp4';
+const mkOut=(it,blob,k,n,W,H,d)=>{const name=vName(it,k,n);return {blob,dim:W+'×'+H+' · '+Math.round(d)+' s'+(n>1?' · partie '+k+'/'+n:''),name,file:new File([blob],name,{type:'video/mp4'})}};
+/* Méthode 1 : décodage + encodage H.264 natif (WebCodecs), fichier MP4 standard (moov en tête) */
+async function doVideoWC(it){
+  const M=await loadMB();
+  if(!window.VideoEncoder||!(await M.canEncodeVideo('avc')))throw Object.assign(new Error('no-wc'),{fallback:1});
+  const input=new M.Input({source:new M.BlobSource(it.file),formats:[M.MP4,M.QTFF,M.WEBM]});
+  try{
+  const vt=await input.getPrimaryVideoTrack();if(!vt)throw new Error('Cette vidéo ne contient pas d\'image.');
+  const at=await input.getPrimaryAudioTrack();
+  const dw=vt.displayWidth,dh=vt.displayHeight;it.inDim=dw+'×'+dh;
+  const dur=await input.computeDuration();if(!(dur>0))throw Object.assign(new Error('dur'),{fallback:1});
+  let fps=30;try{const st=await vt.computePacketStats(90);if(st.averagePacketRate>0&&st.averagePacketRate<29)fps=0}catch(e){}
+  const [W,H]=outSize(dw,dh,true);
+  const n=Math.max(1,Math.ceil(dur/PART-1e-3)),step=dur/n,outs=[];
+  for(let k=0;k<n;k++){
+    const a=k*step,b=k===n-1?dur:(k+1)*step;
+    const output=new M.Output({format:new M.Mp4OutputFormat({fastStart:'in-memory'}),target:new M.BufferTarget()});
+    const vo={width:W,height:H,fit:fit==='fill'?'cover':'fill',codec:'avc',bitrate:VBR,keyFrameInterval:2,forceTranscode:true,allowTransformationMetadata:false};if(fps)vo.frameRate=fps;
+    const conv=await M.Conversion.init({input,output,trim:{start:a,end:b},video:vo,audio:{codec:'aac'},showWarnings:false});
+    const lost=conv.discardedTracks.some(d=>d.track===vt||(at&&d.track===at));
+    if(!conv.isValid||lost)throw Object.assign(new Error('codec'),{fallback:1});
+    conv.onProgress=p=>{it.bar.style.width=((k+p)/n*100).toFixed(1)+'%'};
+    await conv.execute();
+    outs.push(mkOut(it,new Blob([output.target.buffer],{type:'video/mp4'}),k+1,n,W,H,b-a));
+  }
+  return outs;
+  }finally{try{input.dispose()}catch(e){}}
+}
+/* Remet un enregistrement au format MP4 standard (lisible par Photos et WhatsApp) */
+async function remux(blob){
+  try{const M=await loadMB();const input=new M.Input({source:new M.BlobSource(blob),formats:[M.MP4,M.QTFF,M.WEBM]});
+    const output=new M.Output({format:new M.Mp4OutputFormat({fastStart:'in-memory'}),target:new M.BufferTarget()});
+    const conv=await M.Conversion.init({input,output,video:{codec:'avc'},audio:{codec:'aac'},showWarnings:false});
+    if(!conv.isValid)return blob;await conv.execute();input.dispose();return new Blob([output.target.buffer],{type:'video/mp4'})}
+  catch(e){return blob}
+}
+/* Méthode 2 (secours) : lecture de la vidéo + enregistreur du navigateur */
+async function doVideoRec(it){
+  const mime=pickMime();if(!mime)throw new Error('Ce navigateur ne sait pas convertir de vidéo. Mets à jour ton téléphone ou utilise Chrome.');
   const v=document.createElement('video');v.src=it.url;v.playsInline=true;
-  await new Promise((r,j)=>{v.onloadedmetadata=r;v.onerror=()=>j(new Error('Vidéo illisible dans ce navigateur.'))});
+  const unread=()=>new Error('Cette vidéo ne peut pas être lue par ce navigateur. Enregistre-la d\'abord dans ta galerie (ou filme en « Le plus compatible ») puis réessaie.');
+  await withTimeout(new Promise((r,j)=>{v.onloadedmetadata=r;v.onerror=()=>j(unread())}),20000).catch(()=>{throw unread()});
+  if(!v.videoWidth||!(v.duration>0))throw unread();
   it.inDim=v.videoWidth+'×'+v.videoHeight;
   const [W,H]=outSize(v.videoWidth,v.videoHeight,true);
   const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.imageSmoothingQuality='high';
   const manual=!!v.requestVideoFrameCallback;const stream=c.captureStream(manual?0:30);const vtrack=stream.getVideoTracks()[0];let ac;
   try{ac=new AudioContext();const node=ac.createMediaElementSource(v),dest=ac.createMediaStreamDestination();node.connect(dest);dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t))}catch(e){}
-  const ext=mime.includes('mp4')?'mp4':'webm',type=ext==='mp4'?'video/mp4':'video/webm';
-  const multi=v.duration>MAXV+0.5,outs=[];let rec=null,partEnd=MAXV,stopping=null;
-  const partDur=Math.min(v.duration,MAXV),aBr=96e3;
-  const vBr=Math.max(4e5,Math.min(6e6,(TARGET_BYTES*(it.shrink||1))*8/partDur-aBr));
-  const startPart=()=>{const parts=[];const r=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:vBr,audioBitsPerSecond:aBr});
+  const type=mime.includes('mp4')?'video/mp4':'video/webm';
+  const n=Math.max(1,Math.ceil(v.duration/PART-1e-3)),step=v.duration/n,raw=[];let partEnd=step;
+  const startPart=()=>{const parts=[];const r=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:VBR,audioBitsPerSecond:ABR});
     r.ondataavailable=e=>e.data.size&&parts.push(e.data);
-    const p=new Promise(res=>r.onstop=()=>{const k=outs.length+1;const blob=new Blob(parts,{type});
-      const name='statut-hd-'+pad(it.id)+(multi?'-partie'+k:'')+'.'+ext;outs.push({blob,dim:W+'×'+H+(multi?' · morceaux de '+MAXV+' s':' · '+Math.round(v.duration)+' s'),name,file:new File([blob],name,{type}),webm:ext==='webm'});res()});
-    r.start(1000);return {r,p}};
+    const p=new Promise(res=>r.onstop=()=>{raw.push(new Blob(parts,{type}));res()});
+    r.start();return {r,p}};
   let lock=null;try{lock=await navigator.wakeLock?.request('screen')}catch(e){}
   const media=document.querySelector('#it'+it.id+' .media');media.innerHTML='';media.appendChild(c);
   let cur=null,pending=[];let raf,done=false,lastT=-1;
   const frame=(t)=>{if(t-lastT<1/30-0.004)return;lastT=t;draw(x,v,v.videoWidth,v.videoHeight,W,H);if(manual&&vtrack.requestFrame)vtrack.requestFrame();
-    it.bar.style.width=(v.currentTime/v.duration*100)+'%';
-    if(multi&&v.currentTime>=partEnd&&!v.ended){partEnd+=MAXV;cur.r.stop();pending.push(cur.p);cur=startPart()}};
-  const loop=manual?()=>{if(done)return;v.requestVideoFrameCallback((n,m)=>{frame(m.mediaTime);loop()})}:()=>{frame(v.currentTime);raf=requestAnimationFrame(loop)};
+    it.bar.style.width=(v.currentTime/v.duration*90)+'%';
+    if(n>1&&v.currentTime>=partEnd&&!v.ended){partEnd+=step;cur.r.stop();pending.push(cur.p);cur=startPart()}};
+  const loop=manual?()=>{if(done)return;v.requestVideoFrameCallback((nw,m)=>{frame(m.mediaTime);loop()})}:()=>{frame(v.currentTime);raf=requestAnimationFrame(loop)};
   const ended=new Promise(r=>v.onended=r);
   const playing=new Promise(r=>v.addEventListener('playing',r,{once:true}));
-  try{if(ac)await ac.resume();await v.play()}catch(e){throw new Error('Lecture bloquée, réessaie.')}
-  await playing;
-  await new Promise(r=>v.requestVideoFrameCallback?v.requestVideoFrameCallback(()=>r()):requestAnimationFrame(()=>r()));
+  const fail=e=>{done=true;try{v.pause()}catch(_){}try{ac&&ac.close()}catch(_){}try{lock&&lock.release()}catch(_){}throw e};
+  try{if(ac)await ac.resume();await withTimeout(v.play(),15000)}catch(e){fail(unread())}
+  await withTimeout(playing,15000).catch(()=>fail(unread()));
+  await withTimeout(new Promise(r=>v.requestVideoFrameCallback?v.requestVideoFrameCallback(()=>r()):requestAnimationFrame(()=>r())),15000).catch(()=>fail(unread()));
   cur=startPart();frame(v.currentTime);loop();
-  await ended;done=true;cancelAnimationFrame(raf);cur.r.stop();pending.push(cur.p);await Promise.all(pending);
+  /* garde-fou : si la lecture se bloque plus de 20 s, on arrête avec un message clair */
+  let lastPos=-1,stall=0;const guard=new Promise((r,j)=>{const t=setInterval(()=>{if(done){clearInterval(t);return r()}
+    if(v.currentTime===lastPos){if(++stall>=20){clearInterval(t);j(new Error('La lecture s\'est bloquée. Garde l\'écran allumé sur cette page et réessaie.'))}}else{stall=0;lastPos=v.currentTime}},1000)});
+  try{await Promise.race([ended,guard])}catch(e){try{cur.r.stop()}catch(_){}fail(e)}done=true;cancelAnimationFrame(raf);cur.r.stop();pending.push(cur.p);await Promise.all(pending);
   try{lock&&lock.release()}catch(e){}try{ac&&ac.close()}catch(e){}
-  return outs;
+  const outs=[];for(let k=0;k<raw.length;k++){const b=await remux(raw[k]);outs.push(mkOut(it,b,k+1,raw.length,W,H,k===raw.length-1?v.duration-k*step:step))}
+  it.bar.style.width='100%';return outs;
 }
-$('go').onclick=async()=>{
+async function doVideo(it){
+  try{return await doVideoWC(it)}
+  catch(e){if(!e.fallback&&!/codec|decod|encod|support/i.test(e.message||''))throw e;
+    it.bar.style.width='0%';msg('Méthode de secours : la vidéo est lue en entier, garde l\'écran allumé.');return await doVideoRec(it)}
+}
+async function runQueue(){
+  if(busy)return;
   const l=await checkCode(ls.get('shd_code'),DEV);if(!l||l.bad){boot();return}
-  busy=true;refresh();let webm=false;MAXV=SEG;
+  busy=true;refresh();
   for(const it of items){if(it.state!=='wait')continue;
-    it.state='run';render(it);msg('Traitement de '+it.file.name+'…'+(it.kind==='video'&&vq!=='exact'?' Garde l\'écran allumé et reste sur cette page.':''));
-    try{if(it.kind==='image')it.outs=await doImage(it);else if(vq==='exact')it.outs=await doVideoExact(it);
-      else{it.shrink=1;for(let k=0;k<3;k++){it.outs=await doVideo(it);const big=Math.max(...it.outs.map(o=>o.blob.size));if(big<=WA_MAX_BYTES)break;
-        it.shrink*=WA_MAX_BYTES*0.85/big;msg('Ajustement de la taille pour WhatsApp…');render(it)}}it.outs.forEach(o=>o.url=URL.createObjectURL(o.blob));it.state='ok';webm=webm||it.outs.some(o=>o.webm)}
-    catch(e){it.state='err';it.err=e.message}
+    it.state='run';render(it);msg('Préparation de '+(it.file.name||'ton fichier')+'…'+(it.kind==='video'?' Reste sur cette page.':''));
+    try{it.outs=it.kind==='image'?await doImage(it):await doVideo(it);it.outs.forEach(o=>o.url=URL.createObjectURL(o.blob));it.state='ok'}
+    catch(e){it.state='err';it.err=(e&&e.message)||'Erreur inconnue, réessaie.'}
     render(it);
   }
   busy=false;refresh();
-  const lg=items.some(i=>i.outs.some(o=>o.long));
-  if(lg&&!webm){msg('Prêt. Ta vidéo originale est longue : WhatsApp la recompressera. Utilise « Statut net » pour la garder nette.',1);return}
-  msg(webm?'Prêt, mais en WebM : WhatsApp peut le refuser. Utilise Chrome à jour pour avoir du MP4.':'Prêt. Appuie sur « Envoyer sur WhatsApp » → Mon statut.',webm);
-};
-function saveOne(o){const a=document.createElement('a');a.href=o.url;a.download=o.name;document.body.appendChild(a);a.click();a.remove();msg('Enregistré : '+o.name)}
-$('saveAll').onclick=async()=>{for(const o of allOuts()){saveOne(o);await new Promise(r=>setTimeout(r,600))}};
+  const ok=allOuts().length,bad=items.some(i=>i.state==='err');
+  msg(bad?'Un fichier n\'a pas pu être préparé (voir ci-dessous).':ok?'Prêt ! Appuie sur « Envoyer sur WhatsApp » puis choisis « Mon statut ».':'',bad);
+}
+$('go').onclick=runQueue;
+async function shareFiles(files){
+  if(!navigator.share)return false;
+  try{await navigator.share({files});return true}
+  catch(e){if(e&&e.name==='AbortError')return true;throw e}
+}
+async function saveOne(o){
+  if(isIOS&&navigator.share){try{await shareFiles([o.file]);msg('Choisis « Enregistrer la vidéo » ou « Enregistrer l\'image ».');return}catch(e){}}
+  const a=document.createElement('a');a.href=o.url;a.download=o.name;document.body.appendChild(a);a.click();a.remove();msg('Enregistré dans tes téléchargements : '+o.name);
+}
+$('saveAll').onclick=async()=>{const outs=allOuts();
+  if(isIOS&&navigator.share){try{await shareFiles(outs.map(o=>o.file));msg('Choisis « Enregistrer » pour les mettre dans Photos.');return}catch(e){}}
+  for(const o of outs){const a=document.createElement('a');a.href=o.url;a.download=o.name;document.body.appendChild(a);a.click();a.remove();await new Promise(r=>setTimeout(r,700))}
+  msg('Enregistré dans tes téléchargements.')};
 $('share').onclick=async()=>{
-  const files=allOuts().map(o=>o.file);
-  try{await navigator.share({files});msg('Dans WhatsApp, choisis « Mon statut » et touche HD avant d\'envoyer.')}
-  catch(e){if(e&&e.name!=='AbortError')msg('Partage impossible. Utilise « Tout enregistrer » puis poste depuis ta galerie.',1)}
+  const outs=allOuts();
+  try{await shareFiles(outs.map(o=>o.file));msg('Dans WhatsApp, choisis « Mon statut » puis envoie.')}
+  catch(e){
+    /* certains téléphones refusent plusieurs vidéos d'un coup : on les envoie une par une */
+    if(outs.length>1)msg('Ton téléphone refuse plusieurs fichiers d\'un coup : appuie sur « Envoyer » sous chaque partie.',1);
+    else msg('Le partage a échoué. Appuie sur « Enregistrer », puis poste depuis ta galerie.',1)}
 };
 refresh();
 }
