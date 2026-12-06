@@ -1,2 +1,2 @@
-{"name":"Statut HD","short_name":"Statut HD","start_url":"./","scope":"./","display":"standalone","background_color":"#0c1512","theme_color":"#0c1512","lang":"fr",
-"icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
+{"name":"Statut HD","short_name":"Statut HD","description":"Des statuts nets, sans filigrane.","start_url":"./","scope":"./","display":"standalone","background_color":"#F5F7F6","theme_color":"#0FB57A","lang":"fr","orientation":"portrait",
+"icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"},{"src":"icon.svg","sizes":"any","type":"image/svg+xml"}]}
