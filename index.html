@@ -75,6 +75,7 @@ textarea{min-height:88px;resize:vertical;word-break:break-all}
 .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
 .btn.sm{min-height:42px;font-size:14px;padding:9px 12px;border-radius:11px}
 .btn:disabled{opacity:.38;cursor:default;transform:none}
+body.lab main>section:not(#lab),body.lab .hero{display:none!important}
 .row2{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row2 .btn{flex:1}
 .note{font-size:13px;color:var(--mute);margin:14px 2px 0;line-height:1.45}
 .msg{margin:10px 0 0;font-size:14px;color:var(--mute)}
@@ -239,6 +240,21 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
       <div class="card tip"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="14" height="14" rx="3"/><path d="M17 10l4-2v8l-4-2"/></svg></div><h3>« Statut net »</h3><p>Chaque statut est livré en 720p et sous la taille où WhatsApp recompresse, découpé en morceaux de 15 ou 30 s. WhatsApp le publie alors sans l'abîmer.</p></div>
     </div>
   </section>
+<section id="lab" hidden>
+  <div class="card panel">
+    <h2 style="margin:0 0 6px">Test WhatsApp (2 minutes)</h2>
+    <p class="note" style="margin-top:0">Ce test mesure ce que WhatsApp garde intact. Il sert à régler l'application une fois pour toutes.</p>
+    <div class="lbl">Étape 1 · Choisis une vidéo de 10 à 30 s</div>
+    <input type="file" id="labIn" accept="video/*">
+    <p class="note" id="labSrc"></p>
+    <div class="actions"><button class="btn brand" id="labShare" hidden>Envoyer les 4 tests en statut</button></div>
+    <p class="note">Dans WhatsApp : « Mon statut » → envoie. Ensuite ouvre ton statut, et pour chacun des 4 : ⋯ → <b>Enregistrer</b>.</p>
+    <div class="lbl">Étape 2 · Choisis les 4 vidéos enregistrées depuis ton statut</div>
+    <input type="file" id="labBack" accept="video/*" multiple>
+    <pre id="labOut" style="white-space:pre-wrap;font-size:13px;line-height:1.5;background:var(--bg);padding:12px;border-radius:12px;margin-top:12px">…</pre>
+    <p class="note">Fais une capture de cet écran et envoie-la à Claude.</p>
+  </div>
+</section>
 </main>
 
 <div class="sheet-bg" id="sheetBg" hidden></div>
@@ -545,6 +561,49 @@ const $=id=>document.getElementById(id);
 const set=v=>{$('baBeforeWrap').style.clipPath='inset(0 '+(100-v)+'% 0 0)';$('baBeforeWrap').style.webkitClipPath='inset(0 '+(100-v)+'% 0 0)';$('baLine').style.left=v+'%'};
 $('baR').oninput=e=>set(+e.target.value);set(50);
 }
+
+/* ---------- mode test WhatsApp (?test) ---------- */
+if(/[?&]test\b/.test(location.search)){(async()=>{
+  const $=id=>document.getElementById(id);
+  document.body.classList.add('lab');
+  $('lab').hidden=false;window.__lab=true;
+  const out=t=>{$('labOut').textContent=t};
+  const V=[{k:'A',d:8,s:720,b:2.6e6},{k:'B',d:9,s:720,b:5e6},{k:'C',d:10,s:1080,b:2.8e6},{k:'D',d:11,s:720,b:9e6}];
+  let sent=[],src='';try{const j=JSON.parse(localStorage.getItem('shd_lab')||'null');if(j){sent=j.sent;src=j.src;$('labSrc').textContent=src}}catch(e){}
+  const keep=()=>{try{localStorage.setItem('shd_lab',JSON.stringify({src,sent:sent.map(({file,...x})=>x)}))}catch(e){}};
+  const ev=v=>Math.round(v/2)*2;
+  async function probe(M,file){const input=new M.Input({source:new M.BlobSource(file),formats:[M.MP4,M.QTFF,M.WEBM]});
+    try{const vt=await input.getPrimaryVideoTrack(),at=await input.getPrimaryAudioTrack();const d=await input.computeDuration();
+      let cs={},hdr=false,fps=0;try{cs=await vt.getColorSpace();hdr=await vt.hasHighDynamicRange()}catch(e){}
+      try{fps=(await vt.computePacketStats(120)).averagePacketRate}catch(e){}
+      return {d,w:vt.displayWidth,h:vt.displayHeight,vc:vt.codec,ac:at&&at.codec,size:file.size,br:file.size*8/d,cs,hdr,fps}}finally{input.dispose()}}
+  const mb=b=>(b/1e6).toFixed(2)+' Mo',mbps=b=>(b/1e6).toFixed(2)+' Mb/s';
+  $('labIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('labShare').hidden=true;
+    try{const M=await loadMB();const p=await probe(M,f);
+      src='SOURCE : '+p.w+'×'+p.h+' '+p.vc+' '+Math.round(p.fps)+' i/s · '+p.d.toFixed(1)+' s · '+mb(p.size)+' · '+mbps(p.br)+' · HDR:'+(p.hdr?'oui':'non')+' ('+(p.cs.transfer||'?')+'/'+(p.cs.primaries||'?')+')';
+      $('labSrc').textContent=src;
+      if(p.d<6)throw new Error('Vidéo trop courte : prends-en une de 10 s ou plus.');
+      const sc=p.d<11.5?p.d/11.5:1;sent=[];
+      for(const v of V){out(src+'\n\nPréparation du test '+v.k+'…');
+        const input=new M.Input({source:new M.BlobSource(f),formats:[M.MP4,M.QTFF,M.WEBM]});
+        const short=Math.min(p.w,p.h),k=Math.min(1,v.s/short),W=ev(p.w*k),H=ev(p.h*k);
+        const output=new M.Output({format:new M.Mp4OutputFormat({fastStart:'in-memory'}),target:new M.BufferTarget()});
+        const conv=await M.Conversion.init({input,output,trim:{start:0,end:v.d*sc},video:{width:W,height:H,fit:'fill',codec:'avc',bitrate:v.b,frameRate:30,keyFrameInterval:2,forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'},showWarnings:false});
+        await conv.execute();input.dispose();
+        const blob=new Blob([output.target.buffer],{type:'video/mp4'});
+        sent.push({k:v.k,d:v.d*sc,size:blob.size,W,H,file:new File([blob],'test-'+v.k+'.mp4',{type:'video/mp4'})});
+      }
+      out(src+'\n\n'+sent.map(x=>x.k+' : '+x.W+'×'+x.H+' · '+x.d.toFixed(1)+' s · '+mb(x.size)+' · '+mbps(x.size*8/x.d)).join('\n')+'\n\nAppuie sur « Envoyer les 4 tests en statut ».');
+      $('labShare').hidden=false;keep();
+    }catch(err){out(src+'\n\nErreur : '+err.message)}};
+  $('labShare').onclick=async()=>{try{await navigator.share({files:sent.map(x=>x.file)})}catch(e){if(e.name!=='AbortError'){for(const x of sent){try{await navigator.share({files:[x.file]})}catch(_){break}}}}};
+  $('labBack').onchange=async e=>{const fs=[...e.target.files];if(!fs.length)return;
+    try{const M=await loadMB();let r=src+'\n\nENVOYÉ :\n'+sent.map(x=>x.k+' '+x.W+'×'+x.H+' '+x.d.toFixed(1)+'s '+mb(x.size)).join('\n')+'\n\nREVENU DE WHATSAPP :\n';
+      for(const f of fs){const p=await probe(M,f);let m=sent.slice().sort((a,b)=>Math.abs(a.d-p.d)-Math.abs(b.d-p.d))[0];
+        const same=m&&Math.abs(p.size-m.size)/m.size<0.02&&p.w===m.W;
+        r+=(m?m.k:'?')+' : '+p.w+'×'+p.h+' '+p.vc+' '+Math.round(p.fps)+'i/s '+p.d.toFixed(1)+'s '+mb(p.size)+' '+mbps(p.br)+' → '+(same?'INTACT ✅':'RECOMPRESSÉ ❌')+'\n'}
+      out(r)}catch(err){out('Erreur : '+err.message)}};
+})()}
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body></html>
