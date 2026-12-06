@@ -6,6 +6,7 @@
 <style>
 :root{color-scheme:dark;--bg:#0c1512;--ink:#eef5f0;--mute:#9fb4aa;--panel:#13211c;--edge:#24362f;--acc:#b8f05a;--accInk:#0c1512;--warn:#ffc76b;--om:#ff7900}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
 .band{padding-block:clamp(20px,4vw,44px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px));max-width:1240px;margin:0 auto}
 header.band{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding-bottom:0;padding-top:max(20px,env(safe-area-inset-top,0px))}
@@ -77,11 +78,14 @@ footer{color:var(--mute);font-size:13px}
     <div class="pay">
       <div class="st">
         <h3>1. Paie par Orange Money</h3>
-        <p>Envoie 2 000 F au numéro :</p>
-        <div class="num">687 01 11 69</div>
-        <p>Compose #150#, choisis « Transfert d'argent », entre le numéro, le montant 2000, puis ton code secret. Garde le SMS de confirmation.</p>
-        <a class="btn om" href="tel:%23150%23">Ouvrir Orange Money (#150#)</a>
-        <button class="btn alt sm" id="copyNum">Copier le numéro</button>
+        <p>Appuie sur le bouton : le transfert de 2 000 F vers 687 01 11 69 est déjà rempli. Tu n'as plus qu'à appeler et taper ton code secret.</p>
+        <a class="btn om" id="omBtn" href="#">Payer 2 000 F avec Orange Money</a>
+        <div id="iosBox" hidden>
+          <p>Sur iPhone, Apple bloque l'ouverture directe. Copie le code, ouvre l'app Téléphone, colle-le et appelle :</p>
+          <div class="num" id="ussdTxt"></div>
+          <button class="btn alt sm" id="copyUssd">Copier le code de paiement</button>
+        </div>
+        <p>Vérifie à l'écran : « 2000 F vers 687011169 », puis entre ton code secret. Garde le SMS de confirmation.</p>
       </div>
       <div class="st">
         <h3>2. Envoie ta preuve</h3>
@@ -144,6 +148,8 @@ footer{color:var(--mute);font-size:13px}
 <script>
 {
 const OWNER='237687011169';
+/* Code USSD de transfert pré-rempli : à ajuster ici si Orange change son menu */
+const USSD='#150*1*1*687011169*2000#';
 const PUB={"kty":"EC","crv":"P-256","x":"rFtQLcQoGtzC7s4iAybepCOaC55W8lVNAx1wAhunJ2s","y":"IgXr09FWfri-VMr1qOn_wtDKfPWwOGMXxZ6GP6Lr_U4"};
 const ALPH='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',EPOCH=Date.UTC(2020,0,1),DAY=864e5;
 const $=id=>document.getElementById(id);
@@ -186,7 +192,11 @@ function proofLink(){
   $('proof').href='https://wa.me/'+OWNER+'?text='+encodeURIComponent(t);
 }
 $('txid').oninput=proofLink;proofLink();
-$('copyNum').onclick=async()=>{try{await navigator.clipboard.writeText('687011169');$('copyNum').textContent='Numéro copié'}catch(e){$('copyNum').textContent='687011169'}};
+const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+$('omBtn').href='tel:'+USSD.replace(/#/g,'%23');
+$('ussdTxt').textContent=USSD;
+if(isIOS){$('iosBox').hidden=false;$('omBtn').hidden=true}
+$('copyUssd').onclick=async()=>{try{await navigator.clipboard.writeText(USSD);$('copyUssd').textContent='Code copié : colle-le dans Téléphone'}catch(e){$('copyUssd').textContent=USSD}};
 $('activate').onclick=async()=>{
   const c=$('code').value;const l=await checkCode(c,DEV);const m=$('actMsg');
   if(l&&!l.bad){ls.set('shd_code',c.replace(/\s+/g,''));m.className='msg g';m.textContent='Activé !';showApp(l);window.scrollTo(0,0)}
