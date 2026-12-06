@@ -25,7 +25,20 @@ button,input,textarea{font-family:inherit}
 .pill.ok{color:var(--brand2)}.pill.ok::before{background:var(--brand)}
 @media(prefers-color-scheme:dark){.pill.ok{color:var(--mint)}}
 /* titre */
-.hero{padding:28px 0 8px}
+.hero{padding:24px 0 8px;display:grid;gap:22px;grid-template-columns:minmax(0,1fr);align-items:center}
+@media(min-width:820px){.hero{grid-template-columns:minmax(0,1fr) 380px;gap:40px;padding-top:36px}}
+.hero-pts{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:8px}
+.hero-pts li{display:flex;gap:10px;align-items:center;font-size:15px;font-weight:600}
+.hero-pts li::before{content:"";width:20px;height:20px;flex:none;border-radius:50%;background:var(--brand) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/100% no-repeat}
+.ba{position:relative;margin:0 auto;width:100%;max-width:380px;aspect-ratio:1/1;border-radius:26px;overflow:hidden;background:#111;box-shadow:0 20px 50px rgba(11,31,26,.25);border:6px solid #0B0F0E;user-select:none;-webkit-user-select:none;touch-action:pan-y}
+.ba img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.ba-before{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}
+.ba-tag{position:absolute;top:12px;z-index:3;font-size:12px;font-weight:700;padding:5px 10px;border-radius:99px;color:#fff;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.ba-tag.l{left:12px}.ba-tag.r{right:12px;background:var(--brand)}
+.ba-line{position:absolute;top:0;bottom:0;left:50%;width:3px;margin-left:-1.5px;background:#fff;z-index:2;pointer-events:none;box-shadow:0 0 12px rgba(0,0,0,.35)}
+.ba-line span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:42px;height:42px;border-radius:50%;background:#fff;color:#0B1F1A;display:grid;place-items:center;font-weight:800;font-size:16px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.ba input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize;z-index:4;-webkit-appearance:none;appearance:none}
+.ba figcaption{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:12px;font-weight:600;color:#fff;z-index:3;text-shadow:0 1px 4px rgba(0,0,0,.6)}
 .hero h1{font-size:clamp(30px,6.4vw,46px);line-height:1.06;letter-spacing:-.03em;font-weight:800;margin:0;max-width:16ch}
 .hero p{color:var(--mute);margin:10px 0 0;max-width:52ch;font-size:16px}
 /* cartes */
@@ -122,8 +135,19 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
 
 <main class="wrap">
   <div class="hero">
-    <h1>Des statuts nets, à chaque fois.</h1>
-    <p>Tes photos et vidéos gardent leur cadrage et leur qualité d'origine. Sans filigrane, sans limite.</p>
+    <div class="hero-txt">
+      <h1>Des statuts nets, à chaque fois.</h1>
+      <p>Posté directement, ton statut ressort flou. Passé par Statut HD, il reste net et propre. Sans filigrane, sans limite.</p>
+      <ul class="hero-pts"><li>Photos et vidéos nettes sur WhatsApp</li><li>WhatsApp et WhatsApp Business</li><li>Tout se fait sur ton téléphone</li></ul>
+    </div>
+    <figure class="ba" id="ba" aria-label="Comparaison avant et après">
+      <img id="baAfter" alt="Statut avec Statut HD, net">
+      <div class="ba-before" id="baBeforeWrap"><img id="baBefore" alt="Statut posté directement, flou"></div>
+      <span class="ba-tag l">Sans Statut HD</span><span class="ba-tag r">Avec Statut HD</span>
+      <div class="ba-line" id="baLine"><span>‹ ›</span></div>
+      <input type="range" id="baR" min="0" max="100" value="50" aria-label="Glisser pour comparer">
+      <figcaption>Glisse pour comparer · illustration</figcaption>
+    </figure>
   </div>
 
   <!-- ABONNEMENT -->
@@ -376,13 +400,24 @@ const segs=(k,f)=>document.querySelectorAll('[data-'+k+']').forEach(b=>b.onclick
 segs('vq',v=>vq=v);segs('sg',v=>SEG=+v);segs('ps',v=>ps=+v);segs('sh',v=>sh=+v);
 const pad=i=>String(i).padStart(3,'0');
 
+const withTimeout=(p,ms,fb)=>Promise.race([p,new Promise((r,j)=>setTimeout(()=>fb===undefined?j(new Error('Temps dépassé, réessaie avec une autre photo.')):r(fb),ms))]);
+async function loadImg(file){
+  /* <img> applique l'orientation EXIF sur tous les navigateurs récents, iPhone compris */
+  const url=URL.createObjectURL(file);const im=new Image();im.decoding='async';
+  try{await withTimeout(new Promise((r,j)=>{im.onload=r;im.onerror=()=>j(new Error('Photo illisible ici. Exporte-la en JPG puis réessaie.'));im.src=url}),20000)}
+  catch(e){try{const b=await withTimeout(createImageBitmap(file),15000);return Object.assign(b,{naturalWidth:b.width,naturalHeight:b.height})}catch(_){throw e}}
+  return im;
+}
 async function doImage(it){
-  let bmp;try{bmp=await createImageBitmap(it.file,{imageOrientation:'from-image'})}catch(e){throw new Error('Photo illisible ici (HEIC ?). Exporte-la en JPG.')}
+  const bmp=await loadImg(it.file);bmp.width=bmp.naturalWidth||bmp.width;bmp.height=bmp.naturalHeight||bmp.height;
   it.inDim=bmp.width+'×'+bmp.height;
   const [W,H]=outSize(bmp.width,bmp.height,false);
   const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.imageSmoothingQuality='high';
-  draw(x,bmp,bmp.width,bmp.height,W,H);sharpen(x,W,H);it.bar.style.width='80%';
-  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.92));
+  it.bar.style.width='30%';await new Promise(r=>setTimeout(r,30));
+  draw(x,bmp,bmp.width,bmp.height,W,H);it.bar.style.width='60%';await new Promise(r=>setTimeout(r,30));
+  try{sharpen(x,W,H)}catch(e){}it.bar.style.width='85%';
+  let blob=await withTimeout(new Promise(r=>c.toBlob(r,'image/jpeg',.92)),20000,null);
+  if(!blob){const u=c.toDataURL('image/jpeg',.92);blob=await (await fetch(u)).blob()}
   const name='statut-hd-'+pad(it.id)+'.jpg';
   return [{blob,dim:W+'×'+H,name,file:new File([blob],name,{type:'image/jpeg'})}];
 }
@@ -454,6 +489,20 @@ $('share').onclick=async()=>{
   catch(e){if(e&&e.name!=='AbortError')msg('Partage impossible. Utilise « Tout enregistrer » puis poste depuis ta galerie.',1)}
 };
 refresh();
+}
+/* ---------- illustration avant / après ---------- */
+{
+const $=id=>document.getElementById(id);
+const set=v=>{$('baBeforeWrap').style.clipPath='inset(0 '+(100-v)+'% 0 0)';$('baLine').style.left=v+'%'};
+$('baR').oninput=e=>set(+e.target.value);set(50);
+const im=new Image();im.onload=()=>{
+  const W=im.naturalWidth,H=im.naturalHeight,k=5;
+  /* simulation de la compression WhatsApp : image réduite, puis agrandie et recompressée */
+  const sm=document.createElement('canvas');sm.width=Math.round(W/k);sm.height=Math.round(H/k);sm.getContext('2d').drawImage(im,0,0,sm.width,sm.height);
+  const lo=document.createElement('canvas');lo.width=W;lo.height=H;const lx=lo.getContext('2d');lx.drawImage(sm,0,0,W,H);
+  const t=new Image();t.onload=()=>{lx.drawImage(t,0,0,W,H);$('baBefore').src=lo.toDataURL('image/jpeg',.3)};t.src=lo.toDataURL('image/jpeg',.12);
+};
+im.src='demo.jpg';$('baAfter').src='demo.jpg';
 }
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
