@@ -234,7 +234,7 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
           <button class="seg" data-fit="orig" aria-pressed="true">Original</button>
           <button class="seg" data-fit="fill" aria-pressed="false">Plein écran</button>
         </div>
-        <div class="lbl">Netteté des photos</div>
+        <div class="lbl">Netteté et couleurs (photos et vidéos)</div>
         <div class="seg-group" role="group" aria-label="Netteté">
           <button class="seg" data-sh="0" aria-pressed="false">Aucune</button>
           <button class="seg" data-sh="1" aria-pressed="true">Légère</button>
@@ -322,7 +322,7 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
   <button class="btn ghost" id="sheetX">Annuler</button>
 </div>
 
-<footer><div class="wrap">Statut HD · <span id="foot">Tout se passe sur ton téléphone, rien n'est envoyé sur internet.</span> · <a href="confidentialite.html" target="_blank" rel="noopener" style="color:inherit">Confidentialité</a> · v19</div></footer>
+<footer><div class="wrap">Statut HD · <span id="foot">Tout se passe sur ton téléphone, rien n'est envoyé sur internet.</span> · <a href="confidentialite.html" target="_blank" rel="noopener" style="color:inherit">Confidentialité</a> · v20</div></footer>
 
 <script>
 {
@@ -632,6 +632,57 @@ function rungs(w,h){const o=[];for(const c of RUNGS){if(c>MODE.cap)continue;cons
 /* Au-delà de 30 i/s on divise la cadence (60 devient 30, 50 devient 25) : deux fois plus de données par image.
    Jusqu'à 30 i/s on ne touche à rien : chaque image garde son instant exact, donc aucune saccade ajoutée. */
 function pickFps(r){if(!(r>30.5))return 0;const near=b=>Math.abs(r/b-Math.round(r/b))*b<1.2;return near(30)?30:near(25)?25:near(24)?24:30}
+/* Amélioration de l'image des vidéos (réglage « Netteté ») : contours plus nets, contraste et couleurs un peu plus vifs.
+   Faite par la carte graphique (WebGL), image par image, juste avant l'encodage. Le grain n'est pas renforcé (seuil)
+   et les halos sont bornés. Plus le débit disponible est faible, plus l'effet est doux (une image très accentuée coûte
+   des données). Au moindre souci, l'image passe telle quelle. */
+const ENH_FS='precision mediump float;uniform sampler2D t;uniform vec2 px;uniform float a,c,s;varying vec2 v;'+
+  'void main(){vec3 o=texture2D(t,v).rgb;'+
+  'vec3 n=(texture2D(t,v+vec2(px.x,0.)).rgb+texture2D(t,v-vec2(px.x,0.)).rgb+texture2D(t,v+vec2(0.,px.y)).rgb+texture2D(t,v-vec2(0.,px.y)).rgb)*.25;'+
+  'vec3 g=(texture2D(t,v+px).rgb+texture2D(t,v-px).rgb+texture2D(t,v+vec2(px.x,-px.y)).rgb+texture2D(t,v+vec2(-px.x,px.y)).rgb)*.25;'+
+  'float l=dot(o-(n*.6+g*.4),vec3(.299,.587,.114));l=sign(l)*max(abs(l)-.006,0.);l=clamp(l*a,-.1,.1);'+
+  'vec3 r=(o+l-.5)*c+.5;float y=dot(r,vec3(.299,.587,.114));gl_FragColor=vec4(clamp(mix(vec3(y),r,s),0.,1.),1.);}';
+let EGL=null,EGLbad=false;   /* un seul contexte WebGL pour toute la page (les navigateurs en limitent le nombre) */
+function eglGet(){
+  if(EGL&&!EGL.gl.isContextLost())return EGL;
+  EGL=null;if(EGLbad)return null;
+  try{
+    const cv=document.createElement('canvas'),gl=cv.getContext('webgl',{alpha:false,antialias:false,depth:false,premultipliedAlpha:false,preserveDrawingBuffer:true});
+    if(!gl)throw new Error('webgl');
+    const mk=(t,c)=>{const o=gl.createShader(t);gl.shaderSource(o,c);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error('shader');return o};
+    const p=gl.createProgram();
+    gl.attachShader(p,mk(gl.VERTEX_SHADER,'attribute vec2 q;varying vec2 v;void main(){v=vec2(q.x*.5+.5,.5-q.y*.5);gl_Position=vec4(q,0.,1.);}'));
+    gl.attachShader(p,mk(gl.FRAGMENT_SHADER,ENH_FS));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('link');gl.useProgram(p);
+    const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+    const q=gl.getAttribLocation(p,'q');gl.enableVertexAttribArray(q);gl.vertexAttribPointer(q,2,gl.FLOAT,false,0,0);
+    const tx=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tx);
+    for(const [n,v] of [[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,n,v);
+    const src=document.createElement('canvas'),sx=src.getContext('2d',{alpha:false});if(!sx)throw new Error('2d');
+    const U=n=>gl.getUniformLocation(p,n);
+    return EGL={cv,gl,src,sx,px:U('px'),a:U('a'),c:U('c'),s:U('s'),key:''};
+  }catch(e){EGLbad=true;return null}
+}
+function mkEnhancer(W,H,k){
+  if(!(k>0)||!(sh>0))return null;
+  const A=[0,1.5,2.6][sh]*k,C=1+[0,.035,.06][sh]*Math.min(1,k*1.5),S=1+[0,.09,.15][sh]*Math.min(1,k*1.5),key=[W,H,A,C,S].join();
+  let dead=false;
+  return smp=>{
+    if(dead)return smp;
+    try{
+      if(smp.displayWidth!==W||smp.displayHeight!==H)return smp;
+      const E=eglGet();if(!E){dead=true;return smp}
+      const gl=E.gl;
+      if(E.key!==key){
+        if(E.cv.width!==W||E.cv.height!==H){E.cv.width=W;E.cv.height=H;E.src.width=W;E.src.height=H}
+        gl.viewport(0,0,W,H);gl.uniform2f(E.px,1/W,1/H);gl.uniform1f(E.a,A);gl.uniform1f(E.c,C);gl.uniform1f(E.s,S);E.key=key}
+      smp.draw(E.sx,0,0,W,H);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,E.src);
+      gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+      if(gl.getError()!==gl.NO_ERROR)throw new Error('gl');
+      return E.cv;
+    }catch(e){dead=true;return smp}
+  };
+}
 let MBP=null;
 function loadMB(){return MBP||(MBP=new Promise((r,j)=>{if(window.MB)return r(window.MB);const s=document.createElement('script');s.src='mb.js';
   s.onload=()=>window.MB?r(window.MB):(MBP=null,j(new Error('Module vidéo absent.')));s.onerror=()=>{MBP=null;j(new Error('Module vidéo introuvable : vérifie ta connexion puis réessaie.'))};document.head.appendChild(s)}))}
@@ -831,6 +882,10 @@ async function doVideoWC(it,sub){
     if(!ok){if(aac)amode='copy';else throw Object.assign(new Error('codec audio'),{fallback:1})}}
   const A=()=>amode==='none'?0:amode==='copy'?(abr||192e3):ABR;
   let sizes=rungs(dw,dh);
+  /* « 30 s » avec amélioration : une vidéo plus petite que 1080p (720p, 540p…) est agrandie en 1080p puis affinée,
+     plutôt que laissée à l'agrandissement flou du téléphone qui la regarde */
+  if(MODE.bot&&MODE.cap>=1080&&sh>0&&Math.min(dw,dh)>=520&&Math.min(dw,dh)<1000&&Math.max(dw,dh)<=2*Math.min(dw,dh)){
+    const z=vidSize(dw*1080/Math.min(dw,dh),dh*1080/Math.min(dw,dh),1080);if(Math.min(z[0],z[1])>Math.min(dw,dh))sizes=[z].concat(sizes)}
   if(MODE.bot&&sizes.length>1){
     /* par le numéro, le premier format peut être du 1080p : certains téléphones n'encodent pas aussi grand */
     const okz=[];for(const z of sizes){let c=true;
@@ -845,6 +900,8 @@ async function doVideoWC(it,sub){
     const output=new M.Output({format:new M.Mp4OutputFormat({fastStart:'in-memory'}),target:new M.BufferTarget()});
     const vo={width:W,height:H,fit:'fill',codec:'avc',bitrate:v,keyFrameInterval:5,forceTranscode:true,allowTransformationMetadata:false};
     if(fps)vo.frameRate=fps;
+    /* force de l'amélioration selon les données disponibles par pixel (pleine en « 30 s », douce en « 90 s » et en envoi direct) */
+    const bpp=v/(W*H*(fps||Math.min(30,rate||30)));const enh=mkEnhancer(W,H,clamp((bpp-0.03)/0.05,0,1));if(enh)vo.process=enh;
     const ao=amode==='none'?undefined:amode==='copy'?{codec:'aac'}:{codec:'aac',bitrate:ABR,forceTranscode:true,numberOfChannels:Math.min(2,at.numberOfChannels||2)};
     const conv=await patient(M.Conversion.init({input,output,tracks:'primary',trim:{start:a,end:b},video:vo,audio:ao,tags:{},showWarnings:false}),45000,null);
     if(!conv)throw Object.assign(new Error(STALL),{stall:1});
@@ -1057,7 +1114,7 @@ let BOT=null,botAt=0,botCode=null,botSeq=0,botLeft=null,botOff='',plen=['0','30'
    60 s et 90 s : on reste juste sous les durées maximales d'un statut, sinon WhatsApp couperait et recompresserait. */
 const BOTMODES={30:{bot:1,part:30.5,cap:1080},60:{bot:1,part:59.9,cap:720},90:{bot:1,part:89.9,cap:720}};
 const PLNOTE={0:'Sans passer par le numéro : la vidéo reste sur ton téléphone et tu la partages toi-même. Plus légère, qualité standard (720p au plus).',
-  30:'Qualité maximale, jusqu\'en 1080p. Une vidéo plus longue est découpée en parties égales de 30 s au plus. Compte environ 15 Mo par partie, à l\'envoi puis à la réception.',
+  30:'Qualité maximale : 1080p, image affinée et couleurs ravivées. Une vidéo plus longue est découpée en parties égales de 30 s au plus. Compte environ 15 Mo par partie, à l\'envoi puis à la réception.',
   60:'HD 720p. Une vidéo plus longue est découpée en parties égales d\'une minute au plus.',
   90:'Une seule vidéo jusqu\'à 90 s, en qualité standard : WhatsApp limite chaque vidéo reçue à 16 Mo, donc plus elle est longue, moins elle est nette. Si ton WhatsApp coupe encore les statuts à 60 s, choisis « 60 s ».'};
 const TIPV=[$('tipVh').textContent,$('tipVp').textContent],HEROP=$('heroP').textContent;
