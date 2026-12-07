@@ -86,6 +86,12 @@ body.lab main>section:not(#lab),body.lab .hero{display:none!important}
 #lab input[type=file]{display:block;margin:6px 0}
 .msg{margin:10px 0 0;font-size:14px;color:var(--mute)}
 .msg.w{color:var(--warn)}.msg.g{color:var(--brand)}
+.trial{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;background:var(--surf);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:16px;padding:12px 14px;margin:0 0 14px}
+.trial p{margin:0;flex:1 1 220px;font-size:14px;line-height:1.45;color:var(--ink)}
+.trial .btn{flex:0 1 auto;width:auto;margin:0;padding:10px 14px;font-size:14px}
+.why{margin:0 2px 12px;font-size:15px;font-weight:600;line-height:1.45;color:var(--ink)}
+.why .later{display:inline-block;margin:6px 0 0;padding:6px 14px;border:1px solid var(--line);border-radius:99px;background:transparent;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+#paywall{scroll-margin-top:calc(84px + env(safe-area-inset-top,0px))}
 /* atelier */
 .studio{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
 @media(min-width:880px){.studio{grid-template-columns:350px minmax(0,1fr);align-items:start}.panel{position:sticky;top:80px}}
@@ -161,6 +167,7 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
 
   <!-- ABONNEMENT -->
   <section id="paywall" hidden>
+    <div class="why" id="payWhy" hidden><span id="payWhyTxt"></span><br><button class="later" id="payLater" type="button" hidden>Plus tard, revenir à mes fichiers</button></div>
     <div class="card offer">
       <div class="offer-head">
         <small>Abonnement Statut HD</small>
@@ -195,6 +202,7 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
 
   <!-- ATELIER -->
   <section id="app" hidden>
+    <div class="trial" id="trialBox" hidden><p><b id="trialHd">Essai gratuit.</b> <span id="trialTxt"></span></p><button class="btn" id="subBtn" type="button">S'abonner</button></div>
     <div class="studio">
       <div class="card panel">
         <label class="drop" for="file">
@@ -314,7 +322,7 @@ footer{color:var(--mute);font-size:13px;padding:24px 0 calc(28px + env(safe-area
   <button class="btn ghost" id="sheetX">Annuler</button>
 </div>
 
-<footer><div class="wrap">Statut HD · <span id="foot">Tout se passe sur ton téléphone, rien n'est envoyé sur internet.</span> · <a href="confidentialite.html" target="_blank" rel="noopener" style="color:inherit">Confidentialité</a> · v18</div></footer>
+<footer><div class="wrap">Statut HD · <span id="foot">Tout se passe sur ton téléphone, rien n'est envoyé sur internet.</span> · <a href="confidentialite.html" target="_blank" rel="noopener" style="color:inherit">Confidentialité</a> · v19</div></footer>
 
 <script>
 {
@@ -330,9 +338,10 @@ const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:
 
 /* ---------- appareil + licence ---------- */
 function getDevice(){
-  let d=ls.get('shd_dev')||(document.cookie.match(/shd_dev=([A-Z2-9]{8})/)||[])[1];
+  /* un navigateur qui refuse les cookies ne doit jamais bloquer la page */
+  let d=ls.get('shd_dev');if(!d)try{d=(document.cookie.match(/shd_dev=([A-Z2-9]{8})/)||[])[1]}catch(e){}
   if(!d||!/^[A-Z2-9]{8}$/.test(d)){const r=crypto.getRandomValues(new Uint8Array(8));d=[...r].map(b=>ALPH[b&31]).join('')}
-  ls.set('shd_dev',d);document.cookie='shd_dev='+d+';max-age=315360000;path=/;SameSite=Lax';return d;
+  ls.set('shd_dev',d);try{document.cookie='shd_dev='+d+';max-age=315360000;path=/;SameSite=Lax'}catch(e){}return d;
 }
 const devBytes=d=>{let n=0n;for(const c of d)n=(n<<5n)|BigInt(ALPH.indexOf(c));const b=new Uint8Array(5);for(let i=4;i>=0;i--){b[i]=Number(n&255n);n>>=8n}return b};
 const b64d=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0))};
@@ -353,12 +362,98 @@ const dfmt=t=>new Date(t).toLocaleDateString('fr-FR',{day:'2-digit',month:'2-dig
 const DEV=getDevice();
 $('devId').textContent=DEV.slice(0,4)+'-'+DEV.slice(4);
 let licensed=false;
-function showLocked(t){licensed=false;$('paywall').hidden=false;$('app').hidden=true;$('pill').className='pill';$('pill').textContent=t||'Non activé'}
-function showApp(l){licensed=true;$('paywall').hidden=true;$('app').hidden=false;$('pill').className='pill ok';$('pill').textContent=l.life?'Accès à vie':'Abonné jusqu\'au '+dfmt(l.exp)}
-async function boot(){
-  const l=await checkCode(ls.get('shd_code'),DEV);
-  if(l&&!l.bad)showApp(l);else showLocked(l&&l.bad==='expired'?'Abonnement expiré le '+dfmt(l.exp):'');
+/* ---------- essai gratuit : 3 jours à partir de la première ouverture, sans rien demander ---------- */
+const TRIAL=3*DAY;
+const ckNum=k=>{try{return +((document.cookie.match(new RegExp('(?:^|; )'+k+'=(\\d{1,15})'))||[])[1]||0)}catch(e){return 0}};
+const putNum=(k,v)=>{ls.set(k,String(v));try{document.cookie=k+'='+v+';max-age=315360000;path=/;SameSite=Lax'}catch(e){}};
+/* le code d'activation est gardé à deux endroits, comme le code appareil : si l'un est effacé, l'accès payé reste */
+const ckCode=()=>{try{return (document.cookie.match(/(?:^|; )shd_code=(SHD[A-Za-z0-9_-]{90,110})/)||[])[1]||''}catch(e){return ''}};
+const getCode=()=>ls.get('shd_code')||ckCode();
+const putCode=c=>{ls.set('shd_code',c);try{document.cookie='shd_code='+c+';max-age=315360000;path=/;SameSite=Lax'}catch(e){}};
+/* srvOff : écart entre l'heure du serveur et celle du téléphone, une fois connue ; srvTried : le serveur a été interrogé */
+let srvOff=null,srvTried=false,subOpen=false,trialT=0,ended=false;
+const clock=()=>Date.now()+(srvOff||0);
+/* l'heure la plus tardive déjà vue : reculer l'horloge du téléphone ne rallonge pas l'essai */
+function seenNow(){
+  const a=+ls.get('shd_seen')||0,b=ckNum('shd_seen'),c=clock();let s=Math.max(a,b);
+  if(srvOff!==null&&s>c+6e5)s=c;          /* horloge un jour réglée dans le futur : l'heure du serveur fait foi */
+  if(c>s)s=c;
+  /* rien n'est noté tant que le serveur n'a pas été interrogé : une horloge fausse ne laisse pas de trace */
+  if((srvOff!==null||srvTried)&&(Math.abs(s-a)>6e4||Math.abs(s-b)>6e4))putNum('shd_seen',s);
+  return s;
 }
+function trialState(){
+  const a=+ls.get('shd_t0')||0,b=ckNum('shd_t0'),c=clock();let t0=a&&b?Math.min(a,b):(a||b);
+  /* première ouverture : l'essai commence. Sans l'heure du serveur, le début est noté avec l'horloge du téléphone et
+     marqué « à confirmer » (shd_tf) : la marque survit au rechargement de la page */
+  if(!t0){t0=c;if(srvOff===null)putNum('shd_tf',1)}
+  /* heure du serveur connue : le début à confirmer est converti, sans jamais être reculé (une horloge fausse ne raccourcit pas l'essai) */
+  else if(srvOff!==null&&t0>1e12&&(+ls.get('shd_tf')||ckNum('shd_tf'))){t0=Math.min(c,t0+Math.max(0,srvOff));putNum('shd_tf',0)}
+  /* début dans le futur (horloge un jour réglée en avance) : l'heure du serveur fait foi */
+  else if(srvOff!==null&&t0>1e12&&t0>c+6e5){t0=c}
+  if(t0!==a||t0!==b){
+    putNum('shd_t0',t0);
+    /* le navigateur refuse de retenir quoi que ce soit : sans cela, l'essai recommencerait à chaque ouverture */
+    if(!(+ls.get('shd_t0')||ckNum('shd_t0')))return {bad:'store'};
+  }
+  const exp=t0+TRIAL;return {trial:true,t0,exp,left:exp-seenNow()};
+}
+/* le droit d'utiliser l'application : un code d'activation valable, sinon l'essai gratuit s'il n'est pas fini */
+async function access(){
+  const code=getCode(),l=await checkCode(code,DEV);
+  /* déjà client (abonnement en cours ou terminé) : pas d'essai gratuit plus tard */
+  if(l&&(!l.bad||l.bad==='expired')){
+    if(!(+ls.get('shd_t0')||ckNum('shd_t0')))putNum('shd_t0',1);
+    if(l.bad)return {bad:'expired',exp:l.exp};
+    if(ckCode()!==code||ls.get('shd_code')!==code)putCode(code);
+    return l;
+  }
+  const t=trialState();
+  if(t.bad||t.left>0)return t;
+  /* la marque « déjà client » sans code : la personne a payé, son code n'est plus dans ce navigateur */
+  return {bad:t.t0<1e12?'member':'trial'};
+}
+const leftTxt=ms=>ms>=36*36e5?Math.round(ms/DAY)+' jours':ms>=36e5?Math.ceil(ms/36e5)+' h':Math.max(1,Math.ceil(ms/6e4))+' min';
+const nb=t=>t.replace(/ /g,' ');
+const dlong=t=>{const d=new Date(t-(srvOff||0));return d.toLocaleDateString('fr-FR',{weekday:'long'})+' '+nb(d.toLocaleDateString('fr-FR',{day:'numeric',month:'long'}))+' à '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})};
+const PRICE='2 000 F pour 6 mois';
+const WHY={trial:'Ton essai gratuit de 3 jours est terminé. Pour continuer à utiliser Statut HD, abonne-toi : '+PRICE+'.',
+  member:'Tu as déjà un code d\'activation ? Colle-le à l\'étape 3 ci-dessous pour retrouver ton accès.',
+  store:'Ton navigateur bloque l\'enregistrement sur ce téléphone (cookies bloqués). Autorise les cookies pour ce site, puis recharge la page : ton essai gratuit de 3 jours commencera.',
+  expired:'Ton abonnement est terminé. Pour continuer à utiliser Statut HD, renouvelle-le : '+PRICE+'.',
+  sub:'Ton essai gratuit continue jusqu\'au bout. Tu peux t\'abonner dès maintenant : '+PRICE+'.'};
+const setWhy=(why,later)=>{$('payWhyTxt').textContent=why||'';$('payLater').hidden=!later;$('payWhy').hidden=!why};
+function showLocked(t,why){licensed=false;ended=false;clearTimeout(trialT);subOpen=false;$('paywall').hidden=false;$('app').hidden=true;$('trialBox').hidden=true;setWhy(why);$('pill').className='pill';$('pill').textContent=t||'Non activé'}
+function showApp(l){
+  licensed=true;ended=false;clearTimeout(trialT);$('app').hidden=false;$('pill').className='pill ok';
+  if(l.trial){
+    $('pill').textContent='Essai gratuit · '+leftTxt(l.left);$('trialBox').hidden=false;$('trialHd').textContent='Essai gratuit.';
+    $('trialTxt').textContent='Tout est ouvert jusqu\'au '+dlong(l.exp)+'. Ensuite : '+PRICE+'.';
+    if(!subOpen)$('paywall').hidden=true;
+    trialT=setTimeout(boot,Math.min(l.left+800,6e5));   /* l'affichage suit le temps restant, et l'écran d'abonnement arrive à la fin */
+  }else{subOpen=false;$('paywall').hidden=true;$('trialBox').hidden=true;$('pill').textContent=l.life?'Accès à vie':'Accès jusqu\'au '+dfmt(l.exp)}
+}
+/* L'essai se termine pendant qu'une vidéo se prépare, ou alors que des fichiers sont prêts : l'atelier reste affiché pour
+   finir et partager ce qui est commencé. Rien de nouveau ne peut être lancé (runQueue le refuse). */
+function showEnded(){
+  licensed=false;ended=true;clearTimeout(trialT);$('pill').className='pill';$('pill').textContent='Essai terminé';
+  $('trialBox').hidden=false;$('trialHd').textContent='Essai terminé.';
+  $('trialTxt').textContent='Tu peux encore envoyer ou enregistrer ce qui est prêt. Pour continuer ensuite : '+PRICE+'.';
+  if(subOpen)setWhy(WHY.trial,true);
+  if(busy)trialT=setTimeout(boot,5000);
+}
+const working=()=>{try{return busy||items.some(i=>i.outs&&i.outs.length)}catch(e){return false}};
+async function boot(){
+  const l=await access();
+  if(!l.bad){showApp(l);return}
+  if(l.bad==='trial'&&!$('app').hidden&&working()){showEnded();return}
+  if(l.bad==='expired')showLocked('Abonnement expiré le '+dfmt(l.exp),WHY.expired);
+  else if(l.bad==='member')showLocked('Non activé',WHY.member);
+  else if(l.bad==='store')showLocked('Non activé',WHY.store);
+  else showLocked('Essai terminé',WHY.trial);
+}
+$('subBtn').onclick=()=>{subOpen=true;setWhy(ended?WHY.trial:WHY.sub,true);$('paywall').hidden=false;try{$('paywall').scrollIntoView({behavior:'smooth',block:'start'})}catch(e){}};
+$('payLater').onclick=()=>{subOpen=false;$('paywall').hidden=true;setWhy('');try{$('trialBox').scrollIntoView({block:'center'})}catch(e){}};
 function proofLink(){
   const tx=$('txid').value.trim();
   const t=`Bonjour, j'ai payé Statut HD (2 000 F / 6 mois).\nCode appareil : ${DEV.slice(0,4)}-${DEV.slice(4)}\nID de transaction : ${tx||'(à compléter)'}`;
@@ -374,7 +469,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')sheet(false)});
 $('omBtn').addEventListener('click',()=>setTimeout(()=>sheet(false),400));$('momoBtn').addEventListener('click',()=>setTimeout(()=>sheet(false),400));
 $('activate').onclick=async()=>{
   const c=$('code').value;const l=await checkCode(c,DEV);const m=$('actMsg');
-  if(l&&!l.bad){ls.set('shd_code',c.replace(/\s+/g,''));m.className='msg g';m.textContent='Activé !';showApp(l);window.scrollTo(0,0)}
+  if(l&&!l.bad){putCode(c.replace(/\s+/g,''));if(!(+ls.get('shd_t0')||ckNum('shd_t0')))putNum('shd_t0',1);m.className='msg g';m.textContent='Activé !';subOpen=false;botOff='';botLeft=null;offWhy='';showApp(l);window.scrollTo(0,0);botCheck(true).then(()=>{botUI();refresh();if(items.some(i=>i.state==='wait'))runQueue()})}
   else{m.className='msg w';m.textContent=!l?'Code invalide. Vérifie que tu l\'as copié en entier.':l.bad==='device'?'Ce code a été fait pour un autre téléphone.':'Ce code a expiré le '+dfmt(l.exp)+'.'}
 };
 boot();
@@ -404,7 +499,7 @@ function addFiles(list){
   for(const f of list){
     const kind=f.type.startsWith('image/')?'image':f.type.startsWith('video/')?'video':null;
     if(!kind)continue;
-    const it={id:++n,file:f,kind,state:'wait',outs:[],url:URL.createObjectURL(f)};
+    const it={id:++n,file:f,kind,state:'wait',outs:[],url:URL.createObjectURL(f),late:ended};
     items.push(it);render(it);
   }
   shareAt=0;refresh();
@@ -957,7 +1052,7 @@ async function doVideo(it){
   it.bar.style.width='0%';msg('Méthode de secours : la vidéo est lue en entier, garde l\'écran allumé.');const r=await doVideoFallback(it);if(!r.length||r.some(o=>!o.blob||o.blob.size<2000))throw new Error(NOCAN);return r;
 }
 /* ---------- envoi par le numéro WhatsApp de l'application ---------- */
-let BOT=null,botAt=0,botSeq=0,botLeft=null,botOff='',plen=['0','30','60','90'].includes(ls.get('shd_plen'))?+ls.get('shd_plen'):30;
+let BOT=null,botAt=0,botCode=null,botSeq=0,botLeft=null,botOff='',plen=['0','30','60','90'].includes(ls.get('shd_plen'))?+ls.get('shd_plen'):30;
 /* 30 s : une demi-seconde de tolérance évite de couper en deux une vidéo de 30 s et quelques images.
    60 s et 90 s : on reste juste sous les durées maximales d'un statut, sinon WhatsApp couperait et recompresserait. */
 const BOTMODES={30:{bot:1,part:30.5,cap:1080},60:{bot:1,part:59.9,cap:720},90:{bot:1,part:89.9,cap:720}};
@@ -980,11 +1075,14 @@ try{const j=JSON.parse(ls.get('shd_tk')||'null'),now=Date.now();
 /* le serveur d'envoi est-il en service ? (réponse gardée 5 minutes) */
 async function botCheck(force){
   if(!BOT_URL)return null;
-  if(!force&&botAt&&Date.now()-botAt<3e5)return BOT;
+  /* la réponse dépend du code d'activation : après une activation, on redemande */
+  const c=getCode()||'';
+  if(!force&&botAt&&c===botCode&&Date.now()-botAt<3e5)return BOT;
   const id=++botSeq;let j=null;
-  try{j=await withTimeout((async()=>{const c=ls.get('shd_code'),r=await fetch(BOT_URL+'/info?dev='+DEV,{cache:'no-store',headers:c?{'x-shd-code':c}:{}});return r.ok?await r.json():null})(),6000,null)}catch(e){j=null}
+  try{j=await withTimeout((async()=>{const r=await fetch(BOT_URL+'/info?dev='+DEV,{cache:'no-store',headers:c?{'x-shd-code':c}:{}});return r.ok?await r.json():null})(),6000,null)}catch(e){j=null}
+  if(j&&+j.now>16e11){const o=+j.now-Date.now();srvOff=Math.abs(o)<12e4?0:o}
   if(id!==botSeq)return BOT;   /* une vérification plus récente a déjà répondu */
-  BOT=j&&j.ready&&/^\d{8,15}$/.test(j.number||'')?{number:j.number,max:+j.max||16e6}:null;botAt=Date.now();
+  BOT=j&&j.ready&&/^\d{8,15}$/.test(j.number||'')?{number:j.number,max:+j.max||16e6}:null;botAt=Date.now();botCode=c;
   if(BOT)botNo=BOT.number;
   if(j&&typeof j.left==='number')botLeft=j.left;
   return BOT;
@@ -1010,7 +1108,7 @@ function botUp(o,onp){return new Promise((res,rej)=>{
   /* le temps passé page masquée ou téléphone en veille ne compte pas */
   const tm=setInterval(()=>{const now=Date.now();if(document.hidden||now-tick>8000)last=now;tick=now;if(now-last>90000){try{x.abort()}catch(e){}end(()=>rej(net()))}},3000);
   x.open('POST',BOT_URL+'/up');x.responseType='text';
-  x.setRequestHeader('content-type','video/mp4');x.setRequestHeader('x-shd-code',ls.get('shd_code')||'');x.setRequestHeader('x-shd-dev',DEV);
+  x.setRequestHeader('content-type','video/mp4');x.setRequestHeader('x-shd-code',getCode()||'');x.setRequestHeader('x-shd-dev',DEV);
   x.upload.onprogress=e=>{last=Date.now();if(e.lengthComputable)onp(e.loaded/e.total)};
   x.onload=()=>end(()=>{let j=null;try{j=JSON.parse(x.responseText)}catch(e){}
     if(x.status===200&&j&&j.ok&&/^[A-Za-z0-9_-]{38}$/.test(j.ticket||''))res(j);
@@ -1019,6 +1117,8 @@ function botUp(o,onp){return new Promise((res,rej)=>{
   x.send(o.blob)})}
 /* dépose chez WhatsApp les parties d'une vidéo. Renvoie true (tout est parti), false (à réessayer) ou 'direct' (numéro indisponible) */
 const OFFMSG='Le numéro Statut HD est indisponible pour le moment.';let nextNote='';
+/* le serveur n'accepte plus de vidéo d'essai aujourd'hui (les envois sont gardés en priorité pour les personnes abonnées) */
+const TRIALOFF='Les envois d\'essai gratuit par le numéro WhatsApp sont terminés pour aujourd\'hui : un abonnement les rouvre.';let offWhy='';
 const LEFTMSG=n=>n>0?'Il ne te reste que '+n+' envoi'+(n>1?'s':'')+' par le numéro WhatsApp aujourd\'hui, et cette vidéo en demande plus.':'Tu as atteint le maximum d\'envois par le numéro WhatsApp pour aujourd\'hui.';
 async function upItem(it){
   const todo=it.outs.filter(o=>o.bot&&!o.ticket);if(!todo.length)return true;
@@ -1033,10 +1133,13 @@ async function upItem(it){
       if(Math.floor(pc)!==shown){shown=Math.floor(pc);msg('Envoi vers WhatsApp… '+shown+' % de '+fmt(tot)+'. Reste sur cette page.')}};
     prog(0);
     try{let j;
-      try{j=await botUp(o,prog)}catch(e){if(e.code!=='net')throw e;await new Promise(r=>setTimeout(r,2500));j=await botUp(o,prog)}
+      /* c0 : le code avec lequel la demande est partie. Si la personne s'abonne pendant le dépôt, un refus adressé à
+         son essai est redemandé aussitôt avec son code, et le compteur de l'essai n'est pas pris pour le sien. */
+      let c0=getCode()||'';
+      try{j=await botUp(o,prog)}catch(e){const sw=(getCode()||'')!==c0;if(e.code!=='net'&&!sw)throw e;if(!sw)await new Promise(r=>setTimeout(r,2500));c0=getCode()||'';j=await botUp(o,prog)}
       o.ticket=j.ticket;o.exp=Date.now()+((+j.ttl||86400)-600)*1000;
       if(/^\d{8,15}$/.test(j.number||'')){botNo=j.number;if(BOT)BOT.number=j.number}
-      if(typeof j.left==='number')botLeft=j.left;
+      if(typeof j.left==='number'&&(getCode()||'')===c0)botLeft=j.left;
       done+=o.blob.size;prog(0);saveTk()}
     catch(e){
       /* réseau ou refus passager : on garde la vidéo prête et on propose de relancer ; sinon le numéro est indisponible */
@@ -1045,8 +1148,8 @@ async function upItem(it){
         if(e.code==='setup'||e.code==='pause'||e.code==='token'){BOT=null;botAt=Date.now()}
         /* refus pour la journée (plafond atteint, code refusé) : les vidéos suivantes partent directement en envoi direct */
         if(e.code==='quota'){botLeft=0;botOff=today()}
-        if(e.code==='licence')botOff=today();
-        it.why=e.code==='quota'?LEFTMSG(0):OFFMSG;out='direct'}
+        if(e.code==='licence'||e.code==='essai'){botOff=today();offWhy=e.code==='essai'?TRIALOFF:''}
+        it.why=e.code==='quota'?LEFTMSG(0):e.code==='essai'?TRIALOFF:OFFMSG;out='direct'}
       break}
   }
   it.state='ok';render(it);return out;
@@ -1076,24 +1179,31 @@ $('keptDrop').onclick=()=>{kept=[];saveTk();refresh()};
 /* rien n'est arrivé dans WhatsApp : les vidéos de la page sont préparées de nouveau pour un envoi direct */
 $('botFail').onclick=()=>{if(busy)return;const l=items.filter(i=>i.outs.some(o=>o.bot));if(!l.length)return;
   l.forEach(toDirect);msg('Préparation pour un envoi direct…');runQueue()};
-botCheck().then(()=>{botUI();refresh()}).catch(()=>{});
+botCheck().catch(()=>null).then(()=>{srvTried=true;try{botUI();refresh()}catch(e){}if(!busy)boot()}).catch(()=>{});
 
 /* message toujours en français : les erreurs brutes du navigateur ne sont pas montrées telles quelles */
 const frErr=e=>{const m=(e&&e.message)||'';if(/[éèêàùçî]/.test(m))return m;try{console.warn('statut-hd',e)}catch(_){}
   return 'Ce fichier n\'a pas pu être préparé. Appuie sur « Réessayer ». Si ça recommence, ferme les autres applis puis recharge la page.'};
 async function runQueue(){
   if(busy)return;
-  const l=await checkCode(ls.get('shd_code'),DEV);if(!l||l.bad){boot();return}
+  const l=await access();
+  /* essai terminé : rien de nouveau n'est préparé ; ce qui est déjà prêt reste à l'écran jusqu'au prochain rechargement.
+     Seule exception : un fichier ajouté pendant l'essai peut être préparé de nouveau (envoi direct, nouvel essai après une erreur). */
+  if(l.bad&&!(l.bad==='trial'&&ended&&items.some(i=>i.state==='wait'&&!i.late))){
+    items.forEach(i=>{if(i.state==='wait')i.late=true});
+    await boot();
+    if(!$('app').hidden)msg('Ton essai gratuit est terminé : pour préparer de nouveaux fichiers, appuie sur « S\'abonner » en haut. Ceux qui sont déjà prêts restent disponibles.',1);
+    return}
   busy=true;shareAt=0;refresh();lockOn();
   let note=nextNote;nextNote='';
   try{
   /* l'état du serveur d'envoi n'est vérifié que s'il y a une vidéo à préparer (les photos ne l'utilisent pas) */
   if(BOT_URL&&plen>0&&items.some(i=>i.state==='wait'&&i.kind==='video'&&!i.direct)){if(!botAt||Date.now()-botAt>=3e5)msg('Vérification du service…');await botCheck()}
   botUI();
-  let it;while((it=items.find(i=>i.state==='wait'))){
+  let it;while((it=items.find(i=>i.state==='wait'&&!(ended&&i.late)))){
     /* vidéo : par le numéro WhatsApp s'il est en service, sinon envoi direct */
     let bot=viaBot()&&it.kind==='video'&&!it.direct;
-    if(BOT&&plen>0&&!bot&&it.kind==='video'&&!it.direct)note=(botLeft===0?LEFTMSG(0):OFFMSG)+' Vidéo préparée pour un envoi direct.';
+    if(BOT&&plen>0&&!bot&&it.kind==='video'&&!it.direct)note=(botLeft===0?LEFTMSG(0):(botOff===today()&&offWhy)||OFFMSG)+' Vidéo préparée pour un envoi direct.';
     if(bot&&botLeft!==null){
       /* combien d'envois demandera cette vidéo ? S'il n'en reste pas assez aujourd'hui, on la prépare tout de suite pour un envoi direct */
       const d=await quickDur(it),need=d?Math.ceil(d/BOTMODES[plen].part-1e-6):1;
@@ -1111,6 +1221,7 @@ async function runQueue(){
     }
   }
   }finally{MODE=DIRECT;busy=false;lockOff();refresh()}
+  if(ended&&items.some(i=>i.state==='wait'))note='Ton essai gratuit est terminé : les fichiers ajoutés depuis ne sont pas préparés. Appuie sur « S\'abonner » en haut.';
   const outs=allOuts(),bad=items.some(i=>i.state==='err'),stuck=outs.some(o=>o.bot&&!o.ticket),tk=outs.some(o=>o.ticket);
   msg(bad?'Un fichier n\'a pas pu être préparé (voir ci-dessous).':stuck?'L\'envoi vers WhatsApp n\'a pas abouti (voir ci-dessous).':note?note:tk?(directOuts().some(o=>o.vid)?READY2:READY):outs.length?'Prêt ! Appuie sur « Envoyer sur WhatsApp » et suis les étapes ci-dessous.':'',bad||stuck||!!note);
 }
