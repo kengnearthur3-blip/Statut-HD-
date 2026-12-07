@@ -1,3 +1,4 @@
+/* Statut HD v19 */
 const C='statut-hd-v19',F=['./','index.html','manifest.json','icon.svg','icon-192.png','icon-512.png','apple-touch-icon.png','mb.js','confidentialite.html'];
 /* chaque fichier est mis en cache séparément : un fichier manquant ne bloque plus le mode hors ligne */
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>Promise.all(F.map(f=>c.add(f).catch(()=>{})))))});
